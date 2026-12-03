@@ -21,12 +21,26 @@ class CsvLogger {
   String _titles = '';
 
   bool _isLogging = false;
+
+  /// The name of the last log written by [finishLog].
+  String? _finishedLogName;
+
+  /// True while continuing a finished log; its rows get appended to the
+  /// existing file.
+  bool _isResumed = false;
   bool get isLogging => _isLogging;
   bool get linesIsEmpty => _lines.isEmpty;
 
   /// Called when a new log begins.
   /// Called when a new log begins.
   Future<void> startLog(String logName) async {
+    // The robot sends a new name on every enable, but a resumed log keeps
+    // its name
+    if (_isResumed) {
+      print('[CSV] ignoring log name $logName, resumed log $_logName');
+      return;
+    }
+
     // Sanitize filename to prevent OS invalid character errors (\, /, :, *, ?, ", <, >, |)
     final String sanitizedName = logName.replaceAll(
       RegExp(r'[\\/:*?"<>|]'),
@@ -51,6 +65,7 @@ class CsvLogger {
       return;
     }
 
+    print('[CSV] startLog: $sanitizedName (was $_logName, ${_lines.length} lines dropped)');
     _logName = sanitizedName;
     // Keep the previous header: if the robot's header didn't change, NT may
     // not send it again, and the last one is still correct.
@@ -75,8 +90,28 @@ class CsvLogger {
     _titles = titles;
   }
 
+  /// Continues the last finished log. Its next [finishLog] appends the new
+  /// rows to the same file.
+  void resumeLog() {
+    print('[CSV] resumeLog: finished=$_finishedLogName current=$_logName');
+    if (_finishedLogName == null) return;
+    _logName = _finishedLogName;
+    _isLogging = true;
+    _isResumed = true;
+    // Drop the rows sent while disabled
+    _lines.clear();
+  }
+
   /// Writes the finished CSV to disk, into [directory] if given.
   Future<void> finishLog({Directory? directory}) async {
+    final bool append = _isResumed;
+    _isResumed = false;
+    _finishedLogName = _logName;
+
+    print(
+      '[CSV] finishLog: name=$_logName lines=${_lines.length} '
+      'append=$append dir=${directory?.path}',
+    );
     if (_logName == null || _lines.length <= 1) {
       return;
     }
@@ -96,17 +131,24 @@ class CsvLogger {
         await dirToSave.create(recursive: true);
       }
 
-      // Open file for writing (Mode: WRITE completely overwrites old content cleanly)
-      final IOSink sink = fileToSave.openWrite(mode: FileMode.write);
+      // A resumed log already has its header and titles
+      final bool appendToFile = append && await fileToSave.exists();
+      print('[CSV] appendToFile=$appendToFile');
+      final IOSink sink = fileToSave.openWrite(
+        mode: appendToFile ? FileMode.append : FileMode.write,
+      );
 
-      // 1. Header (Metadata)
-      if (headerToSave != null && headerToSave.isNotEmpty) {
-        sink.write(headerToSave); // header already ends with "\n"
+      if (!appendToFile) {
+        // 1. Header (Metadata)
+        if (headerToSave != null && headerToSave.isNotEmpty) {
+          sink.write(headerToSave); // header already ends with "\n"
+        }
+
+        sink.writeln(_titles); // "," happens in robot code
       }
 
       print(linesToSave.length);
 
-      sink.writeln(_titles); // "," happens in robot code
       // 2. Data rows
       for (final line in linesToSave) {
         sink.writeln(line);

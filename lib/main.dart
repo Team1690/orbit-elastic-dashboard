@@ -307,6 +307,9 @@ class _ElasticState extends State<Elastic> {
   bool _isEnabled = false;
   Timer? _stopRecordingTimer;
   Timer? _hasGameEndedTimer;
+
+  /// The run whose name dialog is open.
+  FinishedRun? _namingRun;
   final Duration _recordingStopDelay = const Duration(seconds: 5);
   final Duration _matchDuration = const Duration(
     seconds: 160,
@@ -337,7 +340,9 @@ class _ElasticState extends State<Elastic> {
         _hasGameEndedTimer?.cancel();
         _hasGameEndedTimer = null;
 
-        if (!ScreenRecorder.isRecording) {
+        if (_namingRun != null) {
+          _resumeNamingRun();
+        } else if (!ScreenRecorder.isRecording) {
           ScreenRecorder.start(runFolders.startRun());
           _hasGameEnded = false;
           _hasGameEndedTimer = Timer(_matchDuration, () {
@@ -412,9 +417,15 @@ class _ElasticState extends State<Elastic> {
     _stopRecordingTimer = Timer(_recordingStopDelay, () async {
       if ((_hasGameEnded || !_isFMSConnected) &&
           (!_isRobotConnected || !_isEnabled)) {
-        debugPrint('Stopped recording');
         _stopRecordingTimer = null;
+        // Already finished (e.g. the game-ended timer or a repeated disable
+        // while the name dialog is open); finishing again would overwrite
+        // the run's log with the rows sent while disabled
+        if (!runFolders.hasActiveRun) return;
+        debugPrint('Stopped recording');
         await ScreenRecorder.stop();
+        final Directory? runDir = runFolders.currentRun;
+        if (runDir != null) await ScreenRecorder.mergeRecordings(runDir);
         final FinishedRun? run = await runFolders.finishRun(csvLogger.logName);
         await csvLogger.finishLog(directory: run?.directory);
         // Match runs are already named after their log
@@ -430,6 +441,7 @@ class _ElasticState extends State<Elastic> {
     final BuildContext? context = _navigatorKey.currentContext;
     if (context == null) return;
 
+    _namingRun = run;
     final String? name = await showDialog<String>(
       context: context,
       barrierDismissible: false,
@@ -437,11 +449,33 @@ class _ElasticState extends State<Elastic> {
           RunNameDialog(initialName: run.baseName, seconds: run.seconds),
     );
 
+    // Closed because the robot was enabled again and the run continued
+    if (!identical(_namingRun, run)) return;
+    _namingRun = null;
+
     if (name == null) {
       await runFolders.junkRun(run);
     } else if (name != run.baseName) {
       await runFolders.renameRun(run, name);
     }
+  }
+
+  /// Re-enabled while the name dialog is open: closes it and continues
+  /// recording and logging into the same run folder and files.
+  void _resumeNamingRun() {
+    final FinishedRun run = _namingRun!;
+    debugPrint('[CSV] resuming run ${run.directory.path}');
+    _namingRun = null;
+    _navigatorKey.currentState?.pop();
+
+    runFolders.resumeRun(run);
+    csvLogger.resumeLog();
+    ScreenRecorder.start(run.directory);
+    _hasGameEnded = false;
+    _hasGameEndedTimer = Timer(_matchDuration, () {
+      _hasGameEnded = true;
+      _closeStream();
+    });
   }
 
   void _onRobotDisconnected() {

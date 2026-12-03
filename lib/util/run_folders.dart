@@ -37,8 +37,15 @@ class RunFolders {
   Directory? _currentRun;
   Directory? get currentRun => _currentRun;
 
+  /// True from starting (or resuming) a run until [finishRun].
+  bool get hasActiveRun => _runStart != null;
+
   DateTime? _runStart;
   DateTime? _runEnd;
+
+  /// Set when a finished run is resumed, since its folder already has a
+  /// length suffix.
+  String? _currentBaseName;
 
   // Remembered in memory too, since renamed runs no longer show up as Run_NN
   String? _lastRunDate;
@@ -77,9 +84,18 @@ class RunFolders {
     );
     runDir.createSync(recursive: true);
     _currentRun = runDir;
+    _currentBaseName = null;
     _runStart = DateTime.now();
     _runEnd = null;
     return runDir;
+  }
+
+  /// Continues a finished run in its folder, keeping the time it already ran.
+  void resumeRun(FinishedRun run) {
+    _currentRun = run.directory;
+    _currentBaseName = run.baseName;
+    _runStart = DateTime.now().subtract(Duration(seconds: run.seconds));
+    _runEnd = null;
   }
 
   /// Marks when the robot stopped running (disable or disconnect).
@@ -107,7 +123,10 @@ class RunFolders {
     _runEnd = null;
 
     final bool isMatch = logName != null && _matchLogPattern.hasMatch(logName);
-    final String baseName = isMatch ? logName : _nameOf(runDir);
+    final String baseName = isMatch
+        ? logName
+        : _currentBaseName ?? _nameOf(runDir);
+    _currentBaseName = null;
 
     final Directory renamed = await _rename(
       runDir,
