@@ -111,9 +111,10 @@ class RunFolders {
   }
 
   /// Appends the run length to the current run folder, and renames it to
-  /// [logName] if it's a match log.
+  /// [logName] if it's a match log. Only runs [withFMS] count as matches,
+  /// since the robot keeps the last match number after leaving the field.
   /// Call after the recording has stopped so the video file isn't locked.
-  Future<FinishedRun?> finishRun(String? logName) async {
+  Future<FinishedRun?> finishRun(String? logName, {bool withFMS = true}) async {
     final Directory? runDir = _currentRun;
     final DateTime? start = _runStart;
     if (runDir == null || start == null) return null;
@@ -122,7 +123,8 @@ class RunFolders {
     _runStart = null;
     _runEnd = null;
 
-    final bool isMatch = logName != null && _matchLogPattern.hasMatch(logName);
+    final bool isMatch =
+        withFMS && logName != null && _matchLogPattern.hasMatch(logName);
     final String baseName = isMatch
         ? logName
         : _currentBaseName ?? _nameOf(runDir);

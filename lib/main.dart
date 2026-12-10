@@ -19,11 +19,9 @@ import 'package:elastic_dashboard/pages/dashboard_page.dart';
 import 'package:elastic_dashboard/services/app_distributor.dart';
 import 'package:elastic_dashboard/services/field_images.dart';
 import 'package:elastic_dashboard/services/log.dart';
-import 'package:elastic_dashboard/services/nt4_client.dart';
 import 'package:elastic_dashboard/services/nt_connection.dart';
 import 'package:elastic_dashboard/services/nt_widget_registry.dart';
 import 'package:elastic_dashboard/services/settings.dart';
-import 'package:elastic_dashboard/util/screen_recorder.dart';
 
 import 'package:screen_retriever/screen_retriever.dart'
     if (dart.library.js_interop) 'package:elastic_dashboard/util/stub/screen_stub.dart';
@@ -31,6 +29,7 @@ import 'package:window_manager/window_manager.dart'
     if (dart.library.js_interop) 'package:elastic_dashboard/util/stub/window_stub.dart';
 
 import 'package:elastic_dashboard/util/csv_logger.dart';
+import 'package:elastic_dashboard/util/match_recorder.dart';
 import 'package:elastic_dashboard/util/run_folders.dart';
 import 'package:elastic_dashboard/widgets/dialog_widgets/run_name_dialog.dart';
 
@@ -301,200 +300,39 @@ class _ElasticState extends State<Elastic> {
 
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
 
-  bool _hasGameEnded = false;
-  bool _isRobotConnected = true;
-  bool _isFMSConnected = false;
-  bool _isEnabled = false;
-  Timer? _stopRecordingTimer;
-  Timer? _hasGameEndedTimer;
-
-  /// The run whose name dialog is open.
-  FinishedRun? _namingRun;
-  final Duration _recordingStopDelay = const Duration(seconds: 5);
-  final Duration _matchDuration = const Duration(
-    seconds: 160,
-  );
+  late final MatchRecorder _matchRecorder;
 
   @override
   void initState() {
     super.initState();
 
-    final NT4Subscription enabledSubscription = widget.ntConnection.subscribe(
-      '/Match/Enabled',
-    );
-
-    final NT4Subscription fmsConnectedSubscription = widget.ntConnection
-        .subscribe(
-          '/Match/FMSConnected',
-        );
-    fmsConnectedSubscription.listen((fmsConnected, _) {
-      _isFMSConnected = fmsConnected == true;
-    });
-
-    enabledSubscription.listen((enabled, _) async {
-      _isEnabled = enabled == true;
-      if (enabled == true) {
-        //enable
-        _stopRecordingTimer?.cancel();
-        _stopRecordingTimer = null;
-        _hasGameEndedTimer?.cancel();
-        _hasGameEndedTimer = null;
-
-        if (_namingRun != null) {
-          _resumeNamingRun();
-        } else if (!ScreenRecorder.isRecording) {
-          ScreenRecorder.start(runFolders.startRun());
-          _hasGameEnded = false;
-          _hasGameEndedTimer = Timer(_matchDuration, () {
-            _hasGameEnded = true;
-            _closeStream();
-          });
-        } else {
-          runFolders.markRunResumed();
-        }
-      } else {
-        // disable
-        runFolders.markRunEnd();
-        _closeStream();
-      }
-    });
-
     if (!kIsWeb) {
-      final NT4Subscription logNameSub = widget.ntConnection.subscribe(
-        '/Log/LogName',
-      );
-      logNameSub.listen((value, _) async {
-        if (value is String && value.trim().isNotEmpty) {
-          await csvLogger.startLog(value.trim());
-        }
-      });
-      // subscribeAll so an identical header (robot uses keepDuplicates) is
-      // still delivered
-      final NT4Subscription headerSub = widget.ntConnection.subscribeAll(
-        '/Log/Header',
-      );
-      headerSub.listen((value, _) {
-        if (value is String && value.isNotEmpty) {
-          csvLogger.setHeader(value);
-        }
-      });
-
-      final NT4Subscription titlesSub = widget.ntConnection.subscribe(
-        '/Log/Titles',
-      );
-
-      titlesSub.listen((titles, _) {
-        if (!csvLogger.isLogging || titles == null) return;
-
-        if (titles is String) {
-          csvLogger.addTitles(titles);
-        }
-      });
-
-      // subscribeAll so the server sends every robot loop's row, not just the
-      // latest value every 100ms
-      final NT4Subscription titlesDataSub = widget.ntConnection.subscribeAll(
-        '/Log/TitlesData',
-        0.02,
-      );
-      titlesDataSub.listen((data, _) {
-        if (!csvLogger.isLogging || data == null) return;
-        if (data is List) {
-          // trailing "," to match the robot's CSVWriter
-          final String row = '${data.map((e) => e.toString()).join(',')},';
-          csvLogger.addLine(row);
-        }
-      });
+      _matchRecorder = MatchRecorder(
+        ntConnection: widget.ntConnection,
+        runFolders: runFolders,
+        csvLogger: csvLogger,
+        promptRunName: _promptRunName,
+        dismissRunNamePrompt: () => _navigatorKey.currentState?.pop(),
+      )..start();
     }
-
-    widget.ntConnection.addDisconnectedListener(_onRobotDisconnected);
-    widget.ntConnection.addConnectedListener(_onRobotConnected);
   }
 
-  void _closeStream() async {
-    debugPrint('Stopping recording waiting for timer');
-    _stopRecordingTimer?.cancel();
-    _stopRecordingTimer = Timer(_recordingStopDelay, () async {
-      if ((_hasGameEnded || !_isFMSConnected) &&
-          (!_isRobotConnected || !_isEnabled)) {
-        _stopRecordingTimer = null;
-        // Already finished (e.g. the game-ended timer or a repeated disable
-        // while the name dialog is open); finishing again would overwrite
-        // the run's log with the rows sent while disabled
-        if (!runFolders.hasActiveRun) return;
-        debugPrint('Stopped recording');
-        await ScreenRecorder.stop();
-        final Directory? runDir = runFolders.currentRun;
-        if (runDir != null) await ScreenRecorder.mergeRecordings(runDir);
-        final FinishedRun? run = await runFolders.finishRun(csvLogger.logName);
-        await csvLogger.finishLog(directory: run?.directory);
-        // Match runs are already named after their log
-        if (run != null && !run.isMatch) {
-          await _promptRunName(run);
-        }
-      }
-    });
-  }
-
-  /// Lets the user rename a finished run, or discard it into the JUNK folder.
-  Future<void> _promptRunName(FinishedRun run) async {
+  /// Lets the user rename a finished run; null discards it.
+  Future<String?> _promptRunName(FinishedRun run) async {
     final BuildContext? context = _navigatorKey.currentContext;
-    if (context == null) return;
+    if (context == null) return run.baseName;
 
-    _namingRun = run;
-    final String? name = await showDialog<String>(
+    return showDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (_) =>
           RunNameDialog(initialName: run.baseName, seconds: run.seconds),
     );
-
-    // Closed because the robot was enabled again and the run continued
-    if (!identical(_namingRun, run)) return;
-    _namingRun = null;
-
-    if (name == null) {
-      await runFolders.junkRun(run);
-    } else if (name != run.baseName) {
-      await runFolders.renameRun(run, name);
-    }
-  }
-
-  /// Re-enabled while the name dialog is open: closes it and continues
-  /// recording and logging into the same run folder and files.
-  void _resumeNamingRun() {
-    final FinishedRun run = _namingRun!;
-    debugPrint('[CSV] resuming run ${run.directory.path}');
-    _namingRun = null;
-    _navigatorKey.currentState?.pop();
-
-    runFolders.resumeRun(run);
-    csvLogger.resumeLog();
-    ScreenRecorder.start(run.directory);
-    _hasGameEnded = false;
-    _hasGameEndedTimer = Timer(_matchDuration, () {
-      _hasGameEnded = true;
-      _closeStream();
-    });
-  }
-
-  void _onRobotDisconnected() {
-    _isRobotConnected = false;
-    runFolders.markRunEnd();
-    _closeStream();
-  }
-
-  void _onRobotConnected() {
-    _isRobotConnected = true;
   }
 
   @override
   void dispose() {
-    _stopRecordingTimer?.cancel();
-    widget.ntConnection.removeDisconnectedListener(_onRobotDisconnected);
-    widget.ntConnection.removeConnectedListener(_onRobotConnected);
-
-    csvLogger.dispose();
+    if (!kIsWeb) _matchRecorder.dispose();
 
     super.dispose();
   }
