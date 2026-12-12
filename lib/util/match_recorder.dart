@@ -94,7 +94,9 @@ class MatchRecorder {
         if (_namingRun != null) {
           _resumeNamingRun();
         } else if (!recorder.isRecording) {
-          recorder.start(runFolders.startRun());
+          final Directory runDir = runFolders.startRun();
+          csvLogger.beginRun(runDir);
+          recorder.start(runDir);
           _runWithFMS = _isFMSConnected;
           _startGameEndedTimer();
         } else {
@@ -127,9 +129,7 @@ class MatchRecorder {
     final NT4Subscription titlesSub = ntConnection.subscribe('/Log/Titles');
 
     titlesSub.listen((titles, _) {
-      if (!csvLogger.isLogging || titles == null) return;
-
-      if (titles is String) {
+      if (titles is String && titles.isNotEmpty) {
         csvLogger.addTitles(titles);
       }
     });
@@ -172,13 +172,15 @@ class MatchRecorder {
   Future<void> _finishRun() async {
     debugPrint('Stopped recording');
     await recorder.stop();
+    // Save the log together with the recording, inside the run folder, before
+    // anything else (merging, renaming, the name dialog) can fail
+    csvLogger.endRun();
     final Directory? runDir = runFolders.currentRun;
     if (runDir != null) await recorder.mergeRecordings(runDir);
     final FinishedRun? run = await runFolders.finishRun(
       csvLogger.logName,
       withFMS: _runWithFMS,
     );
-    await csvLogger.finishLog(directory: run?.directory);
     // Match runs are already named after their log
     if (run != null && !run.isMatch) {
       await _promptRunName(run);
@@ -210,7 +212,7 @@ class MatchRecorder {
     dismissRunNamePrompt();
 
     runFolders.resumeRun(run);
-    csvLogger.resumeLog();
+    csvLogger.resumeRun(run.directory);
     recorder.start(run.directory);
     _startGameEndedTimer();
   }
