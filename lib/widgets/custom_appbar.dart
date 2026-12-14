@@ -96,7 +96,7 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   CustomAppBar({
     super.key,
-    this.titleText = 'Elastic',
+    this.titleText = 'Orbit dashboard',
     this.appBarColor,
     this.onWindowClose,
     required this.leading,
