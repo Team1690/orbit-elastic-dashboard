@@ -1,6 +1,6 @@
 {
-    "name": "Elastic",
-    "short_name": "Elastic",
+    "name": "Orbit Dashboard",
+    "short_name": "Orbit",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#1f47a1",

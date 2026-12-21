@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
 
+import 'package:elastic_dashboard/services/nt4_client.dart';
 import 'package:elastic_dashboard/services/nt_connection.dart';
 
 class NetworkTablesTopicDialog extends StatefulWidget {
   final NTConnection ntConnection;
   final Function(String?) onTopicSelected;
 
+  /// Only topics passing this are listed, if given.
+  final bool Function(NT4Topic topic)? topicFilter;
+
   const NetworkTablesTopicDialog({
     super.key,
     required this.ntConnection,
     required this.onTopicSelected,
+    this.topicFilter,
   });
 
   @override
@@ -21,8 +26,12 @@ class _NetworkTablesTopicDialogState extends State<NetworkTablesTopicDialog> {
   final TextEditingController _searchController = TextEditingController();
   String _searchText = '';
 
-  List<String> get _allTopics =>
-      widget.ntConnection.announcedTopics().values.map((e) => e.name).toList();
+  List<String> get _allTopics => widget.ntConnection
+      .announcedTopics()
+      .values
+      .where(widget.topicFilter ?? (_) => true)
+      .map((e) => e.name)
+      .toList();
 
   @override
   void initState() {

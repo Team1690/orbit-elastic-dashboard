@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:titlebar_buttons/titlebar_buttons.dart';
 
+import 'package:elastic_dashboard/services/app_distributor.dart';
 import 'package:elastic_dashboard/services/settings.dart';
 
 import 'package:window_manager/window_manager.dart'
@@ -96,7 +97,7 @@ class CustomAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   CustomAppBar({
     super.key,
-    this.titleText = 'Orbit dashboard',
+    this.titleText = appTitle,
     this.appBarColor,
     this.onWindowClose,
     required this.leading,

@@ -44,6 +44,9 @@ class HotKeyManager {
   final List<HotKey> _hotKeyList = [];
   final Map<String, HotKeyCallback> _callbackMap = {};
 
+  /// While true, no hotkey callbacks fire (e.g. while recording a shortcut).
+  bool paused = false;
+
   void _init() {
     HardwareKeyboard.instance.addHandler(_handleRawKeyEvent);
     _initialized = true;
@@ -52,6 +55,7 @@ class HotKeyManager {
   @visibleForTesting
   void tearDown() {
     _initialized = false;
+    paused = false;
     _hotKeyList.clear();
     _callbackMap.clear();
   }
@@ -79,6 +83,7 @@ class HotKeyManager {
   }
 
   bool _handleRawKeyEvent(KeyEvent value) {
+    if (paused) return false;
     if (value is KeyUpEvent) {
       if (value is KeyRepeatEvent) return false;
       int modifierCount = _getNumberModifiersPressed();
@@ -119,7 +124,13 @@ class HotKeyManager {
 
   List<HotKey> get registeredHotKeyList => _hotKeyList;
 
-  void register(HotKey shortcut, {HotKeyCallback? callback}) {
+  /// Registers [shortcut]. A [priority] hotkey is matched before every
+  /// hotkey registered without priority that uses the same keys.
+  void register(
+    HotKey shortcut, {
+    HotKeyCallback? callback,
+    bool priority = false,
+  }) {
     if (!_initialized) _init();
 
     if (callback != null) {
@@ -130,7 +141,11 @@ class HotKeyManager {
       );
     }
 
-    _hotKeyList.add(shortcut);
+    if (priority) {
+      _hotKeyList.insert(0, shortcut);
+    } else {
+      _hotKeyList.add(shortcut);
+    }
   }
 
   void unregister(HotKey hotKey) {

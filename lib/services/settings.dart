@@ -21,7 +21,7 @@ extension LogLevelUtil on Level {
 
 class Settings {
   static const String repositoryLink =
-      'https://github.com/Gold872/elastic_dashboard';
+      'https://github.com/Team1690/orbit-elastic-dashboard';
   static const String releasesLink = '$repositoryLink/releases/latest';
 
   // window_manager doesn't support drag disable/maximize
@@ -83,4 +83,5 @@ class PrefKeys {
   static String gridDpiOverride = 'grid_dpi_override';
   static String windowPosition = 'window_position';
   static String autoTextSubmitButton = 'auto_text_submit_button';
+  static String ntShortcuts = 'nt_shortcuts';
 }

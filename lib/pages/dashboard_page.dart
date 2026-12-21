@@ -27,13 +27,14 @@ import 'package:elastic_dashboard/services/elasticlib_listener.dart';
 import 'package:elastic_dashboard/services/hotkey_manager.dart';
 import 'package:elastic_dashboard/services/ip_address_util.dart';
 import 'package:elastic_dashboard/services/log.dart';
-import 'package:elastic_dashboard/services/nt4_client.dart';
 import 'package:elastic_dashboard/services/nt_connection.dart';
+import 'package:elastic_dashboard/services/nt_shortcuts.dart';
 import 'package:elastic_dashboard/services/settings.dart';
 import 'package:elastic_dashboard/services/update_checker.dart';
 import 'package:elastic_dashboard/util/tab_data.dart';
 import 'package:elastic_dashboard/util/test_utils.dart';
 import 'package:elastic_dashboard/widgets/custom_appbar.dart';
+import 'package:elastic_dashboard/widgets/dialog_widgets/nt_shortcuts_dialog.dart';
 import 'package:elastic_dashboard/widgets/editable_tab_bar.dart';
 import 'package:elastic_dashboard/widgets/tab_grid.dart';
 
@@ -99,6 +100,11 @@ abstract class DashboardPageViewModel extends ChangeNotifier {
   final Function(FlexSchemeVariant variant)? onThemeVariantChanged;
 
   late final ElasticLibListener robotNotificationListener;
+
+  late final NTShortcutManager ntShortcuts = NTShortcutManager(
+    ntConnection: ntConnection,
+    preferences: preferences,
+  );
 
   final List<TabData> tabData = [];
 
@@ -328,7 +334,7 @@ abstract class DashboardPageViewModel extends ChangeNotifier {
     } else if (updateResponse.onLatestVersion && notifyIfLatest) {
       showInfoNotification(
         title: 'No Updates Available',
-        message: 'You are running on the latest version of Elastic',
+        message: 'You are running on the latest version of Orbit Dashboard',
         width: 350,
         height: 75,
       );
@@ -386,25 +392,19 @@ abstract class DashboardPageViewModel extends ChangeNotifier {
         Container(
           constraints: const BoxConstraints(maxWidth: 353),
           child: const Text(
-            'Elastic was created by Nadav from FRC Team 353, the POBots, in the Summer of 2023.\n',
+            'Orbit Dashboard is the driver dashboard of FRC Team 1690, Orbit.\n',
           ),
         ),
         Container(
           constraints: const BoxConstraints(maxWidth: 353),
           child: const Text(
-            'The goal of Elastic is to have the essential features needed for a driver dashboard, but with an elegant and modern display and a focus on customizability and performance.\n',
+            'It adds match recording, logging and configurable NetworkTables shortcuts on top of a customizable, high-performance dashboard.\n',
           ),
         ),
         Container(
           constraints: const BoxConstraints(maxWidth: 353),
           child: const Text(
-            'Elastic is an ongoing project; if you have any ideas, feedback, or bug reports, feel free to share them on the Github page!\n',
-          ),
-        ),
-        Container(
-          constraints: const BoxConstraints(maxWidth: 353),
-          child: const Text(
-            'Elastic was built with inspiration from Shuffleboard and AdvantageScope, along with significant help from FRC and WPILib developers.\n',
+            'Based on Elastic by Nadav from FRC Team 353, the POBots.\n',
           ),
         ),
         Row(
@@ -427,6 +427,14 @@ abstract class DashboardPageViewModel extends ChangeNotifier {
   }
 
   void displaySettingsDialog(BuildContext context) {}
+
+  void displayNTShortcutsDialog(BuildContext context) {
+    logger.info('Displaying keyboard shortcuts dialog');
+    showDialog(
+      context: context,
+      builder: (context) => NTShortcutsDialog(manager: ntShortcuts),
+    );
+  }
 
   Future<void> changeIPAddressMode(IPAddressMode mode) async {}
 
@@ -596,54 +604,8 @@ class _DashboardPageState extends State<DashboardPage>
       ),
       callback: model.exportLayout,
     );
-    // Reset Gyro (Ctrl + G)
-    hotKeyManager.register(
-      HotKey(
-        LogicalKeyboardKey.keyG,
-        modifiers: [KeyModifier.control],
-      ),
-      callback: () => _addTrueSample('/Match/Commander/ResetGyro'),
-    );
-    // Reset Convey Faults (Ctrl + W)
-    hotKeyManager.register(
-      HotKey(
-        LogicalKeyboardKey.keyW,
-        modifiers: [KeyModifier.control],
-      ),
-      callback: () => _addTrueSample('/Match/Commander/ResetConveyFaults'),
-    );
-    // Reset Swerver Heading (Ctrl + Z)
-    hotKeyManager.register(
-      HotKey(
-        LogicalKeyboardKey.keyZ,
-        modifiers: [KeyModifier.control],
-      ),
-      callback: () => _addTrueSample('/Match/Commander/ResetSwerveHeading'),
-    );
-    // Reset Intake Opener (Ctrl + A)
-    hotKeyManager.register(
-      HotKey(
-        LogicalKeyboardKey.keyA,
-        modifiers: [KeyModifier.control],
-      ),
-      callback: () => _addTrueSample('/Match/Commander/ResetIntakeOpener'),
-    );
-    // Reset Turret (Ctrl + T)
-    hotKeyManager.register(
-      HotKey(
-        LogicalKeyboardKey.keyT,
-        modifiers: [KeyModifier.control],
-      ),
-      callback: () => _addTrueSample('/Match/Commander/ResetTurret'),
-    );
-    // Reset Canopy (Ctrl + C)
-    hotKeyManager.register(
-      HotKey(
-        LogicalKeyboardKey.keyC,
-        modifiers: [KeyModifier.control],
-      ),
-      callback: () => _addTrueSample('/Match/Commander/ResetCanopy'),
-    );
+    // User-defined NT shortcuts (Edit > Keyboard Shortcuts)
+    model.ntShortcuts.registerAll();
     // Download from robot (Ctrl + D)
     hotKeyManager.register(
       HotKey(LogicalKeyboardKey.keyD, modifiers: [KeyModifier.control]),
@@ -811,14 +773,6 @@ class _DashboardPageState extends State<DashboardPage>
     );
   }
 
-  void _addTrueSample(String topicName) {
-    NT4Topic? topic = model.ntConnection.getTopicFromName(topicName);
-    if (topic != null) {
-      model.ntConnection.publishTopic(topic);
-      model.ntConnection.updateDataFromTopic(topic, true);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final double windowWidth = MediaQuery.of(context).size.width;
@@ -966,6 +920,13 @@ class _DashboardPageState extends State<DashboardPage>
                 ? const Icon(Icons.lock_open)
                 : const Icon(Icons.lock_outline),
             child: Text('${layoutLocked ? 'Unlock' : 'Lock'} Layout'),
+          ),
+          // NT keyboard shortcuts
+          MenuItemButton(
+            style: menuButtonStyle,
+            onPressed: () => model.displayNTShortcutsDialog(context),
+            leadingIcon: const Icon(Icons.keyboard_outlined),
+            child: const Text('Keyboard Shortcuts'),
           ),
         ],
         child: const Text('Edit'),
